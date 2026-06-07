@@ -46,10 +46,20 @@ private slots:
     void recvImage(QImage image);
     void myslot();
     void on_disconnectButton_clicked();
+    void onTcpConnected();
+    void onTcpConnectError(QAbstractSocket::SocketError socketError);
+    void onSocketDisconnected();
+    void onTcpReconnectTimeout();
 
     void sendToPcSlot(QImage);
 
 private:
+    void tryConnectTcp();
+    void scheduleTcpReconnect();
+
+    static const char *kTcpHost;
+    static const quint16 kTcpPort;
+
     Ui::MainWindow *ui;
     V4l2Api *vapi;
     QImage Saveimage;
@@ -66,6 +76,10 @@ private:
     QThread *thread3dh;
 
     QTcpSocket *tcpSocket;
+    QTimer *tcpReconnectTimer;
+    int tcpRetryIndex;
+    bool tcpReconnectScheduled;
+    bool tcpWasConnected;
     QThread *toPcThread;
 };
 

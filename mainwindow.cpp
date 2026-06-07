@@ -5,7 +5,9 @@
 #include <QDebug>
 #include <QVBoxLayout>
 
-const char app_version[] = "1.1";
+const char *MainWindow::kTcpHost = "192.168.100.192";
+const quint16 MainWindow::kTcpPort = 12345;
+const char app_version[] = "1.2";
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -13,16 +15,22 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
 
-    qDebug << "-------- qt5CameraDevice: " << app_version << " -------";
+    qDebug << "-------- embdCameraQt: " << app_version << " -------";
 
     tcpSocket = new QTcpSocket(this);
-    tcpSocket->connectToHost("192.168.100.192", 12345);
-    if(tcpSocket->waitForConnected(5000))
-    {
-        qDebug()<<"success to establish server";
-    }else{
-        qDebug()<<"fail to establish server";
-    }
+    tcpReconnectTimer = new QTimer(this);
+    tcpReconnectTimer->setSingleShot(true);
+    tcpRetryIndex = 0;
+    tcpReconnectScheduled = false;
+    tcpWasConnected = false;
+
+    connect(tcpSocket, &QTcpSocket::connected, this, &MainWindow::onTcpConnected);
+    connect(tcpSocket, static_cast<void (QAbstractSocket::*)(QAbstractSocket::SocketError)>(&QAbstractSocket::error),
+            this, &MainWindow::onTcpConnectError);
+    connect(tcpSocket, &QTcpSocket::disconnected, this, &MainWindow::onSocketDisconnected);
+    connect(tcpReconnectTimer, &QTimer::timeout, this, &MainWindow::onTcpReconnectTimeout);
+
+    tryConnectTcp();
 
 #ifndef PLAT_S5P6818
     QScreen *screen = QGuiApplication::primaryScreen();
@@ -182,9 +190,89 @@ MainWindow::~MainWindow()
     delete ui;
 }
 
+void MainWindow::tryConnectTcp()
+{
+    if (tcpSocket->state() == QAbstractSocket::ConnectedState
+        || tcpSocket->state() == QAbstractSocket::ConnectingState) {
+        return;
+    }
+
+    if (tcpSocket->state() != QAbstractSocket::UnconnectedState) {
+        tcpSocket->abort();
+    }
+
+    qDebug() << "trying to connect tcp server" << kTcpHost << kTcpPort;
+    tcpSocket->connectToHost(kTcpHost, kTcpPort);
+}
+
+void MainWindow::scheduleTcpReconnect()
+{
+    if (tcpReconnectScheduled
+        || tcpSocket->state() == QAbstractSocket::ConnectedState) {
+        return;
+    }
+
+    static const int kRetryDelaysSec[] = {2, 4, 8, 16， 32};
+    const int delaySec = kRetryDelaysSec[qBound(0, tcpRetryIndex, 4)];
+
+    tcpReconnectScheduled = true;
+    qDebug() << "tcp reconnect in" << delaySec << "seconds (retry index" << tcpRetryIndex << ")";
+    tcpReconnectTimer->start(delaySec * 1000);
+
+    if (tcpRetryIndex < 4) {
+        ++tcpRetryIndex;
+    }
+}
+
+void MainWindow::onTcpConnected()
+{
+    tcpReconnectTimer->stop();
+    tcpReconnectScheduled = false;
+    tcpRetryIndex = 0;
+    tcpWasConnected = true;
+    qDebug() << "success to establish server";
+}
+
+void MainWindow::onTcpConnectError(QAbstractSocket::SocketError socketError)
+{
+    Q_UNUSED(socketError);
+    if (tcpSocket->state() == QAbstractSocket::ConnectedState
+        || tcpSocket->state() == QAbstractSocket::ConnectingState) {
+        return;
+    }
+    qDebug() << "fail to establish server:" << tcpSocket->errorString();
+    scheduleTcpReconnect();
+}
+
+void MainWindow::onSocketDisconnected()
+{
+    qDebug() << "tcp server disconnected";
+    if (tcpWasConnected) {
+        tcpRetryIndex = 0;
+        tcpWasConnected = false;
+        scheduleTcpReconnect();
+        return;
+    }
+
+    if (!tcpReconnectScheduled
+        && tcpSocket->state() != QAbstractSocket::ConnectedState) {
+        scheduleTcpReconnect();
+    }
+}
+
+void MainWindow::onTcpReconnectTimeout()
+{
+    tcpReconnectScheduled = false;
+    tryConnectTcp();
+}
+
 // send image to pc
 void MainWindow::sendToPcSlot(QImage image)
 {
+    if (tcpSocket->state() != QAbstractSocket::ConnectedState) {
+        return;
+    }
+
     QByteArray imageData;
     QBuffer buffer(&imageData);
     buffer.open(QIODevice::WriteOnly);
@@ -203,16 +291,14 @@ void MainWindow::sendToPcSlot(QImage image)
 
 void MainWindow::on_disconnectButton_clicked()
 {
+    tcpReconnectTimer->stop();
+    tcpReconnectScheduled = false;
+    tcpRetryIndex = 0;
+    tcpWasConnected = false;
     if (tcpSocket->state() != QAbstractSocket::UnconnectedState) {
-        tcpSocket->disconnectFromHost();
+        tcpSocket->abort();
     }
-    tcpSocket->connectToHost("192.168.100.192", 12345);
-    if(tcpSocket->waitForConnected(5000))
-    {
-        qDebug()<<"success to re-establish server";
-    }else{
-        qDebug()<<"fail to re-establish server";
-    }
+    tryConnectTcp();
 }
 
 
