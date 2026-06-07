@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/new/prefix1">
+        <file>exit.png</file>
+        <file>pick.png</file>
+    </qresource>
+</RCC>
