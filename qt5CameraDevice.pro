@@ -1,4 +1,4 @@
-QT       += core gui multimedia multimediawidgets network
+QT       += core gui multimedia multimediawidgets network opengl
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
@@ -22,7 +22,8 @@ SOURCES += \
     main.cpp \
     mainwindow.cpp \
     nxp-v4l2-dev.cpp \
-    nxp-v4l2.cpp
+    nxp-v4l2.cpp \
+    videoopenglwidget.cpp
 
 contains(DEFINES, PLAT_S5P6818) {
   SOURCES += lis3dh.c
@@ -36,7 +37,8 @@ HEADERS += \
     hal_v4l2api.h \
     mainwindow.h \
     nxp-v4l2-dev.h \
-    nxp-v4l2.h
+    nxp-v4l2.h \
+    videoopenglwidget.h
 
 contains(DEFINES, PLAT_S5P6818) {
   HEADERS += lis3dh.h

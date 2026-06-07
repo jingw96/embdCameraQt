@@ -16,9 +16,8 @@
 #include <QTimer>
 #include <QThread>
 #include <QGuiApplication>
-#include <QGraphicsView>
-#include <QGraphicsProxyWidget>
 #include "lis3dhdevice.h"
+#include "videoopenglwidget.h"
 #include <QDebug>
 
 #include <QTcpSocket>
@@ -50,9 +49,6 @@ private slots:
 
     void sendToPcSlot(QImage);
 
-signals:
-    void sendToPc(QImage);
-
 private:
     Ui::MainWindow *ui;
     V4l2Api *vapi;
@@ -60,7 +56,7 @@ private:
     int flag;
     QHBoxLayout *hlayout;
     QLabel *topLabel;
-    QLabel * label;
+    VideoOpenGLWidget *videoWidget;
     QLabel * lowLabel;
     QPushButton *pick;
     QPushButton *exit;
@@ -68,8 +64,6 @@ private:
     CustomWidget *customWidget;
     Lis3dhDevice *lis3dh;
     QThread *thread3dh;
-    QGraphicsProxyWidget *proxyWidget;
-    QGraphicsView *view;
 
     QTcpSocket *tcpSocket;
     QThread *toPcThread;
@@ -85,7 +79,7 @@ public:
       mainwidget->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
       pick = new QPushButton(this);
       exit = new QPushButton(this);
-      label = new QLabel(this);
+      videoWidget = new VideoOpenGLWidget(this);
       hlayout = new QHBoxLayout(this);
       QWidget *toplabelWidget = new QWidget();
       QVBoxLayout *toplabelLayout = new QVBoxLayout(toplabelWidget);
@@ -97,11 +91,9 @@ public:
       toplabelLayout->addWidget(exit);
       toplabelWidget->setStyleSheet("background-color:black;");
 
-      label->setStyleSheet("background-color:#828282;");
-
       hlayout->setContentsMargins(0,0,0,0);
       hlayout->addWidget(toplabelWidget,1);
-      hlayout->addWidget(label, 9);
+      hlayout->addWidget(videoWidget, 9);
 
       vapi = VideoApiFactory::createVideoApi();
       mainwidget->setLayout(hlayout);
@@ -115,7 +107,7 @@ public:
   int flag;
   QHBoxLayout *hlayout;
   QLabel *topLabel;
-  QLabel * label;
+  VideoOpenGLWidget *videoWidget;
   QLabel * lowLabel;
   QPushButton *pick;
   QPushButton *exit;

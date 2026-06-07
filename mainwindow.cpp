@@ -1,9 +1,11 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include <unistd.h>
+#include <utility>
 #include <QDebug>
 #include <QVBoxLayout>
-#include <QLabel>
+
+const char app_version[] = "1.1";
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -11,17 +13,16 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
 
+    qDebug << "-------- qt5CameraDevice: " << app_version << " -------";
+
     tcpSocket = new QTcpSocket(this);
     tcpSocket->connectToHost("192.168.100.192", 12345);
     if(tcpSocket->waitForConnected(5000))
     {
-        //tcpSocket->write("hello server");
         qDebug()<<"success to establish server";
     }else{
         qDebug()<<"fail to establish server";
     }
-    connect(tcpSocket, SIGNAL(disconnected()), this, SLOT(onSocketDisconnected()));
-    connect(this,SIGNAL(sendToPc()),this,SLOT(sendToPcSlot()));
 
 #ifndef PLAT_S5P6818
     QScreen *screen = QGuiApplication::primaryScreen();
@@ -34,7 +35,7 @@ MainWindow::MainWindow(QWidget *parent)
     mainwidget->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
     pick = new QPushButton(this);
     exit = new QPushButton(this);
-    label = new QLabel(this);
+    videoWidget = new VideoOpenGLWidget(this);
     hlayout = new QHBoxLayout(this);
     QWidget *toplabelWidget = new QWidget();
     QVBoxLayout *toplabelLayout = new QVBoxLayout(toplabelWidget);
@@ -46,19 +47,17 @@ MainWindow::MainWindow(QWidget *parent)
     toplabelLayout->addWidget(exit);
     toplabelWidget->setStyleSheet("background-color:black;");
 
-    label->setStyleSheet("background-color:#828282;");
-
     hlayout->setContentsMargins(0,0,0,0);
     hlayout->addWidget(toplabelWidget,1);
-    hlayout->addWidget(label, 9);
+    hlayout->addWidget(videoWidget, 9);
 
     QThread *thread = new QThread();
     vapi = VideoApiFactory::createVideoApi();
     vapi->moveToThread(thread);
-    vapi->openVideo(1024,768);
+    vapi->openVideo(1024, 768);
     //vapi->myrun();
     QTimer *mytimer = new QTimer(this);
-    connect(mytimer,SIGNAL(timeout()),this,SLOT(myslot()));
+    connect(mytimer, SIGNAL(timeout()), this, SLOT(myslot()));
     mytimer->start();
     mainwidget->setLayout(hlayout);
     setCentralWidget(mainwidget);
@@ -68,9 +67,6 @@ MainWindow::MainWindow(QWidget *parent)
     thread->start();
     connect(exit,&QPushButton::clicked,this,&MainWindow::on_exit_clicked);
 #else
-    QGraphicsScene *scene = new QGraphicsScene(this);
-    view = new QGraphicsView(scene, this);
-
     customWidget = new CustomWidget();
     QScreen *screen = QGuiApplication::primaryScreen();
     QRect screenGeometry = screen->geometry();
@@ -80,12 +76,6 @@ MainWindow::MainWindow(QWidget *parent)
     customWidget->resize(screenWidth, screenHeight);
     customWidget->showFullScreen();
 
-    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    proxyWidget = scene->addWidget(customWidget);
-    proxyWidget->setTransformOriginPoint(proxyWidget->boundingRect().center());
-    proxyWidget->setZValue(100);
-
     lis3dh = new Lis3dhDevice();
     thread3dh = new QThread();
     lis3dh->moveToThread(thread3dh);
@@ -94,8 +84,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(lis3dh, &Lis3dhDevice::change180, [&](){
         if(!customWidget->is180){
             qDebug()<<"turn 180";
-            this->view->rotate(180);
-            update();
+            customWidget->videoWidget->setRotation(180);
             customWidget->is180 = true;
             customWidget->is0 = true;
         }
@@ -103,8 +92,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(lis3dh, &Lis3dhDevice::change0, [&](){
         if(customWidget->is0){
             qDebug()<<"turn 0";
-            this->view->rotate(180);
-            update();
+            customWidget->videoWidget->setRotation(0);
             customWidget->is180 = false;
             customWidget->is0 = false;
         }
@@ -115,22 +103,15 @@ MainWindow::MainWindow(QWidget *parent)
     customWidget->vapi->openVideo(1024,768);//1024 768
     //vapi->myrun();
     QTimer *mytimer = new QTimer(this);
-    connect(mytimer,SIGNAL(timeout()),this,SLOT(myslot()));
+    connect(mytimer, SIGNAL(timeout()), this, SLOT(myslot()));
     mytimer->start();
-    connect(thread,&QThread::started,customWidget->vapi,&V4l2Api::myrun);
+    connect(thread, &QThread::started, customWidget->vapi, &V4l2Api::myrun);
     connect(customWidget->vapi, &V4l2Api::sendImage, this, &MainWindow::recvImage);
     connect(customWidget->vapi, &V4l2Api::sendImage, this, &MainWindow::sendToPcSlot);
     thread->start();
-    connect(customWidget->exit,&QPushButton::clicked,this,&MainWindow::on_exit_clicked);
+    connect(customWidget->exit, &QPushButton::clicked, this, &MainWindow::on_exit_clicked);
 
-//    toPcThread = new QThread();
-//    MainWindow* asend = new MainWindow();
-//    asend->moveToThread(toPcThread);
-//    connect(toPcThread,SIGNAL(&QThread::started),this,SLOT(sendToPcSlot(QImage)));
-//    connect(toPcThread,SIGNAL(&QThread::finished),toPcThread,SLOT(&QThread::quit));
-//    connect(this,SIGNAL(sendToPc(QImage)),toPcThread,SLOT(&QThread::started));
-    // 设置 QGraphicsView 为中心控件或根据需要进行布局
-    setCentralWidget(view);
+    setCentralWidget(customWidget);
 #endif
 }
 #ifndef PLAT_S5P6818
@@ -139,7 +120,7 @@ void MainWindow::on_exit_clicked()
 {
     flag = 0;
     disconnect(vapi, &V4l2Api::sendImage, this, &MainWindow::recvImage);
-    label->clear();
+    videoWidget->clearFrame();
     this->close();
     QApplication::quit();
 }
@@ -148,21 +129,15 @@ void MainWindow::on_exit_clicked()
 void MainWindow::recvImage(QImage image)
 {
     Saveimage = image;
-    QPixmap mmp = QPixmap::fromImage(image);
-#ifndef PLAT_S5P6818
-    label->setPixmap(mmp);
-#else
-    label->setPixmap(mmp.scaled(label->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-#endif
-    label->setScaledContents(true);
+    videoWidget->setFrame(std::move(image));
 }
 
 //显示清理，做刷新
 void MainWindow::myslot()
 {
-    if(flag == 0)
+    if (flag == 0)
     {
-        label->clear();
+        videoWidget->clearFrame();
     }
 }
 #else
@@ -171,7 +146,7 @@ void MainWindow::on_exit_clicked()
 {
     customWidget->flag = 0;
     disconnect(customWidget->vapi, &V4l2Api::sendImage, this, &MainWindow::recvImage);
-    customWidget->label->clear();
+    customWidget->videoWidget->clearFrame();
     this->close();
     QApplication::quit();
 }
@@ -180,26 +155,14 @@ void MainWindow::on_exit_clicked()
 void MainWindow::recvImage(QImage image)
 {
     customWidget->Saveimage = image;
-    QPixmap mmp = QPixmap::fromImage(image);
-#ifndef PLAT_S5P6818
-    label->setPixmap(mmp);
-#else
-    customWidget->label->setPixmap(mmp.scaled(customWidget->label->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-#endif
-    customWidget->label->setScaledContents(true);
-   // qDebug()<<"send image recvImage";
-   // send image to pc signal
-
-//    emit sendToPc(image);
-//    sendToPcSlot(image);
-
+    customWidget->videoWidget->setFrame(std::move(image));
 }
 //显示清理，做刷新
 void MainWindow::myslot()
 {
     if(customWidget->flag == 0)
     {
-        customWidget->label->clear();
+        customWidget->videoWidget->clearFrame();
     }
 }
 #endif
@@ -207,7 +170,7 @@ MainWindow::~MainWindow()
 {
     delete hlayout;
     delete topLabel;
-    delete label;
+    delete videoWidget;
     delete pick;
     delete exit;
     delete vapi;
@@ -246,7 +209,6 @@ void MainWindow::on_disconnectButton_clicked()
     tcpSocket->connectToHost("192.168.100.192", 12345);
     if(tcpSocket->waitForConnected(5000))
     {
-        //tcpSocket->write("hello server");
         qDebug()<<"success to re-establish server";
     }else{
         qDebug()<<"fail to re-establish server";
